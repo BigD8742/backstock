@@ -1,5 +1,5 @@
-import { supabaseApi } from './api.js?v=52';   // raise v here, on the next line and in index.html with every update
-import { preparePage, isPdf, pdfPages, keepPage, forgetPage, keptPages } from './photos.js?v=52';
+import { supabaseApi } from './api.js?v=54';   // raise v here, on the next line and in index.html with every update
+import { preparePage, isPdf, pdfPages, keepPage, forgetPage, keptPages } from './photos.js?v=54';
 
 const cfg = window.BSM_CONFIG;
 const $ = (s, el = document) => el.querySelector(s);
@@ -383,7 +383,9 @@ const binCard = b => `<div class="card bincard"${COLORS[b.label_color] ? ` style
 // Looks the bin up as soon as 3 digits are in. show(bin or null, number) draws what comes next.
 function watchBin(show) {
   const input = $('#bin'), rest = $('#rest'), at = screenNo;
+  let typed = false;   // something was filled in below the number
   const look = async () => {
+    typed = false;
     input.value = input.value.replace(/\D/g, '');
     const no = input.value;
     rest.innerHTML = '';
@@ -395,6 +397,20 @@ function watchBin(show) {
     } catch (e) { if ((at === screenNo && input.value === no) || e.signedOut) showProblem(e, rest); }
   };
   input.oninput = look;
+  // The next bin without backspacing (owner, 2026-12-30): tap Next bin, or just type on. What was filled in below is never dropped unasked.
+  input.insertAdjacentHTML('afterend', '<button type="button" class="nextbin" id="nextbin">Next bin</button>');
+  rest.addEventListener('input', () => { typed = true; });
+  const saving = () => $('#save', rest)?.disabled;
+  const restart = value => { unsaved = null; input.value = value; input.dispatchEvent(new Event('input', { bubbles: true })); input.focus(); };
+  $('#nextbin').onclick = () => {
+    if (saving() || (typed && rest.childElementCount && !confirm(`Go to the next bin? What you filled in for bin ${input.value} is not saved.`))) return;
+    restart('');
+  };
+  input.addEventListener('beforeinput', ev => {
+    if (input.value.length < 3 || !/^\d$/.test(ev.data || '') || input.selectionStart !== input.selectionEnd) return;
+    ev.preventDefault();
+    if (!saving() && !(typed && rest.childElementCount)) restart(ev.data);
+  });
   if (input.value) look(); else input.focus();
 }
 const setBin = no => { if (no) $('#bin').value = no; };
@@ -855,7 +871,14 @@ function checkSheet(lines, facts) {
     if (!v.date || doubt('date') || v.date > today())
       ask(v.date > today() ? `The date ${showDate(v.date)} hasn't happened yet. What should it be?` : 'What is the date?',
         ...(v.date_options || (v.date ? [v.date] : [])).filter(d => d <= today()).map(d => say(showDate(d), sure('date', d))));
-    if (!DID[v.action] || doubt('action')) { ask('What happened to this bin?', ...Object.entries(DID).filter(([k]) => k !== 'moved').map(([k, t]) => say(t, sure('action', k)))); continue; }
+    if (!DID[v.action] || doubt('action')) {
+      // Staff sometimes forget to tick stock or floor. Never guessed (owner, 2026-12-30): what the app shows is only told, to help decide
+      const b = state(v.bin), shows = b.status === 'Active' ? `The app shows it full, with ${subOf(b.sub)?.name || 'something'}.` : b.status === 'Empty' ? 'The app shows it empty.' : b.status ? 'The app shows it thrown out.' : 'It is new to the app.';
+      ask(`The sheet doesn't clearly say stock or floor for bin ${v.bin}. ${shows} What happened to it?`,
+        r.l.sheet_type === 'MOVE' ? say('To stock: kept in the Back Room', x => { sure('action', 'moved')(x); x.location = 'BR'; }) : say('To stock: it is a new full bin', sure('action', 'filled')),
+        say('To the floor: it was emptied', sure('action', 'emptied')));
+      continue;
+    }
     const s = state(v.bin), sub = subOf(v.subcategory_id), was = subOf(s.sub)?.name || 'something else';
     if (v.action === 'filled') {
       askContents(v, sub, { doubt, sure, ask });
